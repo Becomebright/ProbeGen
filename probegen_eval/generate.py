@@ -4,10 +4,10 @@ import base64
 from io import BytesIO
 from pathlib import Path
 
-import httpx
-from PIL import Image
+from PIL import Image, ImageOps
 
-from .data import TASKS
+from .data import CLASS_NAMES, TASKS, BackendOptions, sample_label
+from .registry import get_model, register_model
 
 MODELS = {  # name: (provider, model ID)
     "nano-banana-2": ("gemini", "gemini-3.1-flash-image-preview"),
@@ -40,26 +40,21 @@ PROMPTS = {
                      "Do not include words, punctuation, reasoning steps, or explanations. "
                      "If uncertain, guess one integer.",
 }
-CLASS_NAMES = {
-    "DRAM": {3: "bird", 4: "boat", 5: "bottle", 8: "cat", 9: "chair", 10: "cow",
-             12: "dog", 13: "horse", 15: "person", 16: "pottedplant", 17: "sheep"},
-    "Manga109": {3: "faces", 4: "characters", 5: "speech balloons", 6: "onomatopoeia"},
-}
-
-
 def render_prompt(dataset, sample, mllm=False):
+    label = sample_label(dataset, sample)
     if mllm:
-        return PROMPTS["counting_mllm"].format(label=sample.query)
+        return PROMPTS["counting_mllm"].format(label=label)
     if dataset == "ReasonSeg":
-        return PROMPTS["reasoning"].format(label=sample.query)
+        return PROMPTS["reasoning"].format(label=label)
     if dataset in CLASS_NAMES:
-        return PROMPTS["ood"].format(label=CLASS_NAMES[dataset][sample.target["class_id"]])
-    return PROMPTS[TASKS[dataset]].format(label=sample.query)
+        return PROMPTS["ood"].format(label=label)
+    return PROMPTS[TASKS[dataset]].format(label=label)
 
 
 def prepare_input(path):
-    """Resize to a 1024-pixel long side and encode as JPEG (quality 95)."""
+    """Apply the EXIF orientation, resize to a 1024-pixel long side and encode as JPEG (quality 95)."""
     with Image.open(path) as image:
+        image = ImageOps.exif_transpose(image)
         w, h = image.size
         size = (1024, int(h * 1024 / w)) if w >= h else (int(w * 1024 / h), 1024)
         image = image.convert("RGB").resize(size, Image.Resampling.LANCZOS)
@@ -79,6 +74,7 @@ def load_api_settings(provider, path=Path("api.local.yaml")):
 
 def make_backend(provider, model, base_url, key, auth_mode, text=False):
     """Return a function (prompt, input JPEG bytes) -> image bytes, or the answer text if `text`."""
+    import httpx
     b64 = lambda jpeg: base64.b64encode(jpeg).decode()
     if provider == "anthropic":
         client = httpx.Client(base_url=base_url + "/", timeout=300,
@@ -136,31 +132,66 @@ def make_backend(provider, model, base_url, key, auth_mode, text=False):
     return openai_compatible
 
 
-def generate(dataset, model, samples, data_root, output_dir):
-    mllm = model in MLLMS
-    if mllm and dataset != "pixmo-points":
-        raise SystemExit(f"{model} answers with text and is evaluated on pixmo-points only")
-    provider, model_id = {**MODELS, **MLLMS}[model]
-    base_url, key, auth_mode = load_api_settings(provider)
-    backend = make_backend(provider, model_id, base_url, key, auth_mode, text=mllm)
+def _make_registered_api_backend(provider, model_id, text=False):
+    def builder(_options):
+        base_url, key, auth_mode = load_api_settings(provider)
+        backend = make_backend(provider, model_id, base_url, key, auth_mode, text=text)
+        backend._api_key = key
+        return backend
+    return builder
+
+
+for _name, (_provider, _model_id) in MODELS.items():
+    register_model(_name, kind="api", model_id=_model_id)(
+        _make_registered_api_backend(_provider, _model_id, text=False)
+    )
+
+for _name, (_provider, _model_id) in MLLMS.items():
+    register_model(_name, kind="mllm", task="counting", output="text", model_id=_model_id)(
+        _make_registered_api_backend(_provider, _model_id, text=True)
+    )
+
+
+def generate(dataset, model, samples, data_root, output_dir, options=None):
+    options = options or BackendOptions()
+    spec = get_model(model)
+    if spec.task and TASKS[dataset] != spec.task:
+        raise SystemExit(f"{model} is a {spec.task} model and cannot run on {dataset}")
+    mllm = spec.kind == "mllm"
+    backend = spec.builder(options) if spec.kind in ("api", "mllm") else None
+    key = getattr(backend, "_api_key", None)
     output_dir.mkdir(parents=True, exist_ok=True)
     failed = 0
     for index, sample in enumerate(samples, 1):
         path = output_dir / sample.prediction
-        if mllm:
-            path = path.with_suffix(".txt")   # raw answer, parsed during evaluation
+        if spec.output == "text":
+            path = path.with_suffix(".txt")   # raw answer / count, parsed during evaluation
         status = "exists"
         if not path.exists():
+            if backend is None:
+                backend = spec.builder(options)
+                key = getattr(backend, "_api_key", None)
             try:
-                content = backend(render_prompt(dataset, sample, mllm), prepare_input(data_root / sample.image))
-                if mllm:
+                if spec.kind == "specialist":
+                    content = backend(dataset, sample, data_root)
+                elif spec.kind == "local":
+                    jpeg = prepare_input(data_root / sample.image)
+                    with Image.open(BytesIO(jpeg)) as img:
+                        content = backend(render_prompt(dataset, sample, mllm), img.convert("RGB"))
+                else:
+                    content = backend(render_prompt(dataset, sample, mllm), prepare_input(data_root / sample.image))
+                if isinstance(content, str):
                     path.write_text(content)
+                elif isinstance(content, Image.Image):
+                    image = content if content.mode in ("I;16", "L") else content.convert("RGB")
+                    image.save(path, "PNG")
                 else:
                     Image.open(BytesIO(content)).convert("RGB").save(path, "PNG")
                 status = "ok"
             except Exception as error:
                 failed += 1
-                status = f"failed ({type(error).__name__}: {str(error).replace(key, '***')[:300]})"
+                message = str(error).replace(key, "***") if key else str(error)
+                status = f"failed ({type(error).__name__}: {message[:300]})"
         print(f"{dataset} {index}/{len(samples)} {sample.id}: {status}", flush=True)
     print(f"Done: {len(samples) - failed} of {len(samples)} predictions in {output_dir}"
           + (f"; rerun to retry {failed} failed" if failed else ""))

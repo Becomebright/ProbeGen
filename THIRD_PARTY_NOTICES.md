@@ -60,6 +60,27 @@ and educational use in accordance with Ai2's
 covers the annotations, not the linked images. Images remain the property of
 their original hosts.
 
+## Local model weights
+
+This repository includes no model weights. When running local open-weight
+generators, users download weights separately from Hugging Face (or provide
+local copies via `--model-path`) under each model's own license:
+
+- `diffusers/FLUX.2-dev-bnb-4bit`: 4-bit NF4 quantized weights of FLUX.2-dev
+  (Black Forest Labs; subject to the FLUX.2-dev Non-Commercial License and
+  gated access on Hugging Face).
+- `Qwen/Qwen-Image-Edit-2511`: Apache License 2.0.
+- `Qwen/Qwen-Image-2.1` and `Qwen/Qwen-Image-2.1-Turbo`: Qwen Research License.
+- `depth-anything/Depth-Anything-V2-Large-hf`: Apache License 2.0.
+- `prs-eth/marigold-depth-v1-1`: CreativeML Open RAIL++-M License.
+- `haodongli/Lotus-2` & `EnVision-Research/Lotus-2`: Apache License 2.0 (base
+  model `black-forest-labs/FLUX.1-dev` is subject to the FLUX.1-dev
+  Non-Commercial License).
+- `SAM3` (`facebookresearch/sam3` / `Becomebright/sam3` fork): Meta SAM
+  License; `Qwen3-VL-Thinking`: Apache License 2.0.
+- `zhouyik/Qwen3-VL-8B-SAMTok`: Apache License 2.0.
+- `CountGDPlusPlus` (`niki-amini-naieni/CountGDPlusPlus`): MIT License.
+
 ## Data archives
 
 The separately distributed `probegen-data-*.tar.gz` archives contain copies of

@@ -10,10 +10,8 @@ from PIL import Image
 from .generate import prepare_input
 
 
-def score(dataset, sample, data_root, path):
-    if path.suffix == ".txt":   # MLLM answer: first integer in the text, 0 if none
-        match = re.search(r"-?\d+", path.read_text())
-        return {"prediction": int(match.group()) if match else 0, "ground_truth": sample.target["count"]}
+def detect_dots(sample, data_root, path):
+    """Return the prediction resized to the generator's input and the (x, y, radius) of each added red dot."""
     with Image.open(BytesIO(prepare_input(data_root / sample.image))) as decoded:
         inp = decoded.convert("RGB")   # the exact input the generator received
     with Image.open(path) as image:
@@ -30,8 +28,16 @@ def score(dataset, sample, data_root, path):
     params.filterByCircularity, params.minCircularity = True, 0.6
     params.filterByInertia, params.minInertiaRatio = True, 0.5
     params.filterByConvexity = False
-    count = len(cv2.SimpleBlobDetector_create(params).detect(mask * 255))
-    return {"prediction": count, "ground_truth": sample.target["count"]}
+    keypoints = cv2.SimpleBlobDetector_create(params).detect(mask * 255)
+    return gen, [(k.pt[0], k.pt[1], k.size / 2) for k in keypoints]
+
+
+def score(dataset, sample, data_root, path):
+    if path.suffix == ".txt":   # MLLM answer: first integer in the text, 0 if none
+        match = re.search(r"-?\d+", path.read_text())
+        return {"prediction": int(match.group()) if match else 0, "ground_truth": sample.target["count"]}
+    _, dots = detect_dots(sample, data_root, path)
+    return {"prediction": len(dots), "ground_truth": sample.target["count"]}
 
 
 def aggregate(rows):

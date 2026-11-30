@@ -21,10 +21,19 @@ def load_gray(path, shape):
                   antialias=True)[0, 0].numpy()
 
 
+def binarize(path, shape, ignore=None):
+    """Prediction as a boolean mask at `shape`: grayscale, resize, Otsu threshold; `ignore` pixels are cleared."""
+    prediction = load_gray(path, shape)
+    if prediction.min() == prediction.max():
+        mask = prediction > 127
+    else:
+        mask = prediction > threshold_otsu(prediction)
+    return mask if ignore is None else mask & ~ignore
+
+
 def score(dataset, sample, data_root, path):
-    target = load_target(dataset, sample, data_root)
-    prediction = load_gray(path, target.shape)
-    prediction = prediction > threshold_otsu(prediction)
+    target, ignore = load_masks(dataset, sample, data_root)
+    prediction = binarize(path, target.shape, ignore)   # ignore pixels count in neither intersection nor union
     intersection = int(np.logical_and(prediction, target).sum())
     union = int(np.logical_or(prediction, target).sum())
     iou = float(np.float32(intersection) / (np.float32(union) + np.float32(1e-5))) if union else 1.0
@@ -37,22 +46,28 @@ def aggregate(rows):
 
 
 def load_target(dataset, sample, data_root):
+    return load_masks(dataset, sample, data_root)[0]
+
+
+def load_masks(dataset, sample, data_root):
+    """Return the ground-truth mask and the mask of pixels excluded from scoring (None if there are none)."""
     target = sample.target
     if dataset == "ReasonSeg":
-        # cv2.imread applies EXIF orientation, which the annotations assume.
+        # cv2.imread applies EXIF orientation, which the annotations assume (as does prepare_input).
         height, width = cv2.imread(str(data_root / sample.image)).shape[:2]
-        return reasonseg_mask(data_root / target["annotation"], (height, width))
+        mask = reasonseg_mask(data_root / target["annotation"], (height, width))
+        return mask == 1, mask == 255
     if dataset == "DRAM":
         with Image.open(data_root / target["label"]) as image:
-            return np.asarray(image) == target["class_id"]
+            return np.asarray(image) == target["class_id"], None
     # RefCOCO: polygons; Manga109: RLE.
     seg, h, w = target["segmentation"], target["height"], target["width"]
     decoded = coco_mask.decode(coco_mask.frPyObjects(seg, h, w) if isinstance(seg, list) else seg)
-    return decoded.any(axis=2) if decoded.ndim == 3 else decoded > 0
+    return (decoded.any(axis=2) if decoded.ndim == 3 else decoded > 0), None
 
 
 def reasonseg_mask(path, shape):
-    """Rasterize polygons from largest to smallest; "ignore" regions count as background."""
+    """Rasterize polygons from largest to smallest as in LISA: 1 = target, 255 = "ignore" (excluded from scoring)."""
     shapes = [s for s in json.loads(path.read_text())["shapes"] if s["label"].lower() != "flag"]
     polygons = [np.array([s["points"]], dtype=np.int32) for s in shapes]
 
@@ -65,4 +80,4 @@ def reasonseg_mask(path, shape):
     mask = np.zeros(shape, np.uint8)
     for i in np.argsort(areas)[::-1]:
         draw(mask, polygons[i], 255 if "ignore" in shapes[i]["label"].lower() else 1)
-    return mask == 1
+    return mask
