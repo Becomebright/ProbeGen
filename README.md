@@ -1,7 +1,6 @@
 # ProbeGen
 
-**Are Image Generators Zero-Shot Perceivers? A Rigorous Evaluation** (BMVC 2026)
-  
+**Are Image Generators Zero-Shot Perceivers? A Rigorous Evaluation** (BMVC 2026)  
 Shangzhe Di, Zhaokai Wang, Weidi Xie  
 Shanghai Jiao Tong University
 
