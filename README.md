@@ -1,10 +1,8 @@
-# ProbeGen
+# Are Image Generators Zero-Shot Perceivers? A Rigorous Evaluation
 
-**Are Image Generators Zero-Shot Perceivers? A Rigorous Evaluation** (BMVC 2026)  
-Shangzhe Di, Zhaokai Wang, Weidi Xie  
-Shanghai Jiao Tong University
+[*Shangzhe Di*](https://dszdsz.cn/), [*Zhaokai Wang*](https://www.wzk.plus/), [*Weidi Xie*](https://weidixie.github.io/)
 
-ProbeGen poses depth estimation, referring/reasoning segmentation and object
+**ProbeGen** poses depth estimation, referring/reasoning segmentation and object
 counting as text-prompted image generation, and scores the generated images on
 11 public benchmarks. This repository provides the benchmark data and the code
 to generate and evaluate predictions with the paper's default settings.
